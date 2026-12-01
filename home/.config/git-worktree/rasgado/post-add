@@ -1,0 +1,19 @@
+#!/bin/bash
+# Rasgado (repo do time): o que é só meu e fica fora do git. Roda dentro do worktree novo.
+
+# config/devel é local
+if [ -d "$REPO_ROOT/config/devel" ] && [ ! -e config/devel ]; then
+    ln -s ../../../config/devel config/devel
+fi
+
+# .claude não é versionado; sem esse symlink os skills/CLAUDE.md não carregam no worktree
+if [ -e "$REPO_ROOT/.claude" ] && [ ! -e .claude ]; then
+    ln -s ../../.claude .claude
+fi
+
+# deploy.sh depende do composer; sem ele falha logo no início
+if command -v composer >/dev/null 2>&1; then
+    ./scripts/deploy.sh
+else
+    echo "composer não encontrado; deploy pulado. Depois de instalar, rode: ./scripts/deploy.sh"
+fi

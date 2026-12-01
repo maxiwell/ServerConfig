@@ -1,30 +1,36 @@
 #!/bin/bash
+# Cria um worktree em <repo>/worktree/<nome> e roda os hooks post-add do projeto (ver ~/.local/lib/git-worktree.sh).
+# Uso: git-worktree-add [--code] <nome>   (de qualquer pasta dentro do repo, inclusive de outro worktree)
+#   --code   abre o worktree numa janela nova do VSCode
 
-wt_path="${@: -1}"
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+source "$HOME/.local/lib/git-worktree.sh" || exit 1
 
-worktree_name=$(basename "$wt_path")
+usage() { echo "Uso: git-worktree-add [--code] <nome>" >&2; exit 1; }
+
+open_code=0
+names=()
+for arg in "$@"; do
+    case "$arg" in
+        --code) open_code=1 ;;
+        -*) usage ;;
+        *) names+=("$arg") ;;
+    esac
+done
+[ ${#names[@]} -eq 1 ] || usage
+WT_NAME=$(basename "${names[0]}")
+
+REPO_ROOT="$(wt_repo_root)" || exit 1
+cd "$REPO_ROOT" || exit 1
 
 # Se já existir uma branch com esse nome, usa ela no worktree; senão deixa o git criar uma nova
-if git show-ref --verify --quiet "refs/heads/$worktree_name"; then
-    git worktree add worktree/$worktree_name $worktree_name
+if git show-ref --verify --quiet "refs/heads/$WT_NAME"; then
+    git worktree add "worktree/$WT_NAME" "$WT_NAME" || exit 1
 else
-    git worktree add worktree/$worktree_name
+    git worktree add "worktree/$WT_NAME" || exit 1
 fi
-cd worktree/$worktree_name
-cd config && ln -s ../../../config/devel && cd -
+WT_PATH="$REPO_ROOT/worktree/$WT_NAME"
 
-# .claude não é versionado; sem esse symlink os skills/CLAUDE.md não carregam no worktree
-[ -e .claude ] || ln -s ../../.claude .claude
-
-# deploy.sh depende do composer; sem ele falha logo no início
-if command -v composer >/dev/null 2>&1; then
-    ./scripts/deploy.sh
-else
-    echo "composer não encontrado; deploy pulado. Depois de instalar, rode: ./scripts/deploy.sh"
-fi
-
-WT_ABS="$PWD"
+wt_run_hooks post-add
 
 # Registra o worktree no herdr (menu lateral). O "worktree open" precisa partir do workspace do repo principal,
 # não do worktree; o herdr-sync-worktrees já resolve isso, então delega pra ele
@@ -32,13 +38,17 @@ if command -v herdr-sync-worktrees >/dev/null 2>&1; then
     herdr-sync-worktrees "$REPO_ROOT" || echo "Falha ao abrir no herdr; rode: herdr-sync-worktrees $REPO_ROOT"
 fi
 
-# O remote-cli do VSCode precisa do socket IPC; fora de um terminal do VSCode ele costuma estar ausente/vencido
-if [ -z "$VSCODE_IPC_HOOK_CLI" ] || [ ! -S "$VSCODE_IPC_HOOK_CLI" ]; then
-    export VSCODE_IPC_HOOK_CLI=$(ls -t /run/user/$(id -u)/vscode-ipc-*.sock 2>/dev/null | head -1)
-fi
-
-if command -v code >/dev/null 2>&1 && [ -n "$VSCODE_IPC_HOOK_CLI" ]; then
-    code -n "$WT_ABS"
-else
-    echo "VSCode CLI indisponível; abra manualmente: code -n $WT_ABS"
+if [ "$open_code" -eq 1 ]; then
+    # O remote-cli do VSCode precisa do socket IPC; fora de um terminal do VSCode ele costuma estar ausente/vencido
+    if [ -z "$VSCODE_IPC_HOOK_CLI" ] || [ ! -S "$VSCODE_IPC_HOOK_CLI" ]; then
+        VSCODE_IPC_HOOK_CLI=$(ls -t /run/user/"$(id -u)"/vscode-ipc-*.sock 2>/dev/null | head -1)
+        export VSCODE_IPC_HOOK_CLI
+    fi
+    # Fora de um terminal do VSCode o "code" não está no PATH; o remote-cli fica dentro do vscode-server
+    code_bin=$(command -v code || ls -t ~/.vscode-server/cli/servers/*/server/bin/remote-cli/code 2>/dev/null | head -1)
+    if [ -n "$code_bin" ] && [ -n "$VSCODE_IPC_HOOK_CLI" ]; then
+        "$code_bin" -n "$WT_PATH"
+    else
+        echo "VSCode CLI indisponível; abra manualmente: code -n $WT_PATH"
+    fi
 fi

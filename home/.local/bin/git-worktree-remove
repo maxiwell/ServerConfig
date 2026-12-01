@@ -1,20 +1,32 @@
 #!/bin/bash
+# Fecha o workspace no herdr, roda os hooks pre-remove do projeto (ver ~/.local/lib/git-worktree.sh) e remove
+# o worktree <nome> e a branch dele, se já estiver mergeada.
+# Uso: git-worktree-remove <nome>   (de qualquer pasta dentro do repo)
 
-wt_path="${@: -1}"
+source "$HOME/.local/lib/git-worktree.sh" || exit 1
 
-worktree_name=$(basename "$wt_path")
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "Uso: git-worktree-remove <nome>" >&2; exit 1; }
+WT_NAME=$(basename "$1")
+
+# Sempre a partir do checkout principal: de dentro do próprio worktree o git não consegue removê-lo
+REPO_ROOT="$(wt_repo_root)" || exit 1
+cd "$REPO_ROOT" || exit 1
+
+WT_PATH=$(git worktree list --porcelain | awk -v n="$WT_NAME" '/^worktree /{p=substr($0,10)} p ~ "/"n"$" {print p; exit}')
+[ -n "$WT_PATH" ] || WT_PATH="$REPO_ROOT/worktree/$WT_NAME"
 
 # Fecha o workspace do herdr associado ao worktree (se estiver aberto)
 if command -v herdr >/dev/null 2>&1; then
-    wt_abs=$(git worktree list --porcelain | awk -v n="$worktree_name" '/^worktree /{p=substr($0,10)} p ~ "/"n"$" {print p; exit}')
     ws_id=$(herdr workspace list 2>/dev/null | python3 -c '
 import json, sys
 for w in json.load(sys.stdin)["result"]["workspaces"]:
     if w.get("worktree", {}).get("checkout_path") == sys.argv[1]:
         print(w["workspace_id"]); break
-' "$wt_abs")
+' "$WT_PATH")
     [ -n "$ws_id" ] && herdr workspace close "$ws_id" >/dev/null
 fi
 
-git worktree remove $worktree_name
-git branch -d $worktree_name
+wt_run_hooks pre-remove
+
+git worktree remove "$WT_PATH"
+git branch -d "$WT_NAME"
